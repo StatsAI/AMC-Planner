@@ -24,9 +24,13 @@ class AMCClient:
         if not vendor_key:
             raise ValueError("An AMC vendor key is required for live data.")
         self.session = requests.Session()
-        self.session.headers.update(
-            {"X-AMC-Vendor-Key": vendor_key, "Accept": "application/json"}
-        )
+        # strip whitespace/quotes that often sneak in when pasting into secrets or a shell
+        vendor_key = vendor_key.strip().strip('"').strip("'").strip()
+        self.session.headers.update({
+            "X-AMC-Vendor-Key": vendor_key,
+            "Accept": "application/json",
+            "User-Agent": "amc-alist-planner/1.0 (+streamlit)",
+        })
         self.timeout = timeout
 
     def _get(self, url: str, params: dict | None = None) -> dict[str, Any] | None:
@@ -36,8 +40,18 @@ class AMCClient:
         if resp.status_code == 404:
             return None  # e.g. no showtimes for that theatre/date
         if resp.status_code in (401, 403):
+            body = " ".join(resp.text.split())[:400] or "(empty response)"
+            looks_like_html = "<html" in resp.text[:500].lower()
+            hint = (
+                "This looks like a firewall/bot block page, not an API answer — try from a "
+                "different network, or ask AMC whether your key is restricted by IP."
+                if looks_like_html else
+                "Common causes: the key hasn't been approved/activated yet, it was copied with "
+                "extra characters, or it isn't enabled for this endpoint."
+            )
             raise AMCAPIError(
-                "AMC rejected the vendor key (HTTP %s). Check AMC_VENDOR_KEY." % resp.status_code
+                f"AMC refused the request (HTTP {resp.status_code}) for {resp.url}.\n\n"
+                f"AMC's response: {body}\n\n{hint}"
             )
         if not resp.ok:
             raise AMCAPIError(f"AMC API error {resp.status_code}: {resp.text[:300]}")
